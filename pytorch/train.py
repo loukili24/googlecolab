@@ -26,10 +26,9 @@ def main(options):
 
     print('the number of images', len(dataset))    
 
-    dataloader = DataLoader(dataset, batch_size=options.batchSize, shuffle=True, num_workers=16)
+    dataloader = DataLoader(dataset, batch_size=options.batchSize, shuffle=True, num_workers=0)
 
-    model = Model(options)
-    model.cuda()
+    model = Model(options).to(options.device)
     model.train()
 
     if options.restore == 1:
@@ -54,7 +53,12 @@ def main(options):
         for sampleIndex, sample in enumerate(data_iterator):
             optimizer.zero_grad()
             
-            images, corner_gt, icon_gt, room_gt = sample[0].cuda(), sample[1].cuda(), sample[2].cuda(), sample[3].cuda()
+            images, corner_gt, icon_gt, room_gt = (
+                sample[0].to(options.device),
+                sample[1].to(options.device),
+                sample[2].to(options.device),
+                sample[3].to(options.device),
+            )
 
             corner_pred, icon_pred, room_pred = model(images)
             #print([(v.shape, v.min(), v.max()) for v in [corner_pred, icon_pred, room_pred, corner_gt, icon_gt, room_gt]])
@@ -155,7 +159,13 @@ def visualizeBatch(options, images, dicts, indexOffset=0, prefix=''):
 
 if __name__ == '__main__':
     args = parse_args()
-    
+    device = torch.device(
+    'cuda' if torch.cuda.is_available()
+    else ('mps' if torch.backends.mps.is_available() else 'cpu')
+    )
+    setattr(args, 'device', device)
+    print("Device utilisé :", device)
+
     args.keyname = 'floorplan'
     #args.keyname += '_' + args.dataset
 

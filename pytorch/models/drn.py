@@ -1,3 +1,4 @@
+import torch
 import pdb
 
 import torch.nn as nn
@@ -308,14 +309,30 @@ def drn_d_22(pretrained=False, **kwargs):
 def drn_d_38(pretrained=False, **kwargs):
     model = DRN(BasicBlock, [1, 1, 3, 4, 6, 3, 1, 1], arch='D', **kwargs)
     if pretrained:
-        model.load_state_dict(model_zoo.load_url(model_urls['drn-d-38']))
+        # 1. On charge le dictionnaire de poids depuis le fichier
+        state_dict = torch.load('/content/FloorplanTransformation/pytorch/checkpoint/drn_d_38_cityscapes.pth')
+        
+        # 2. On crée un nouveau dictionnaire vide pour les clés corrigées
+        new_state_dict = {}
+        for k, v in state_dict.items():
+            # 3. Si une clé commence par 'base.', on la renomme en enlevant ce préfixe
+            if k.startswith('base.'):
+                # La nouvelle clé est l'ancienne sans les 5 premiers caractères ('base.')
+                new_key = k[5:]
+                new_state_dict[new_key] = v
+        
+        # 4. On charge notre nouveau dictionnaire corrigé dans le modèle.
+        # 'strict=False' permet d'ignorer les clés du fichier qui n'existent pas dans le modèle (comme 'seg.weight')
+        model.load_state_dict(new_state_dict, strict=False)
     return model
-
 
 def drn_d_54(pretrained=False, out_map=256, num_classes=20, **kwargs):
     model = DRN(Bottleneck, [1, 1, 3, 4, 6, 3, 1, 1], arch='D', out_map=out_map, num_classes=num_classes, **kwargs)
     if pretrained:
-        pretrained_dict = model_zoo.load_url(model_urls['drn-d-54'], model_dir='checkpoint/')
+        # --- MODIFICATION ---
+        # Remplacement du téléchargement par le chargement du fichier local
+        pretrained_dict = torch.load('/content/FloorplanTransformation/pytorch/checkpoint/drn_d_38_cityscapes.pth')
+        
         pretrained_dict = {k: v for k, v in pretrained_dict.items() if 'fc' not in k}
         state = model.state_dict()
         state.update(pretrained_dict)

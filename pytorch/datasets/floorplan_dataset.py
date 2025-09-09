@@ -1,5 +1,6 @@
 from torch.utils.data import Dataset
 
+import os
 import numpy as np
 import time
 
@@ -232,24 +233,61 @@ class FloorplanDataset(Dataset):
         self.split = split
         self.random = random
         self.imagePaths = []
-        self.dataFolder = '../data/'
-        with open(self.dataFolder + split + '.txt') as f:
-            for line in f:
-                self.imagePaths.append([value.strip() for value in line.split('\t')])
-                continue
-            
-        if options.numTrainingImages > 0 and split == 'train':
-            self.numImages = options.numTrainingImages
+
+        # Locate dataset split file relative to repository root.  Using
+        # ``__file__`` makes the path robust to the current working
+        # directory from which the training script is launched.
+        
+        # <-- LA MODIFICATION EST ICI
+        # On remplace le chemin relatif par le chemin absolu vers votre Google Drive
+        # <-- LIGNE CORRIGÉE
+        self.dataFolder = '/content/drive/MyDrive/vector_graphics_floorplans (1)/representation_prediction'
+        
+        split_file = os.path.join(self.dataFolder, f"{split}.txt")
+
+        if os.path.exists(split_file):
+            with open(split_file) as f:
+                for line in f:
+                    items = [value.strip() for value in line.split('\t')]
+                    if len(items) >= 2:
+                        self.imagePaths.append(items)
+
         else:
-            self.numImages = len(self.imagePaths)            
-            pass
-        self.labelMap = loadLabelMap()        
+            # If no explicit split file is provided, recursively scan the
+            # ``floorplan_representation`` directory for annotation files and
+            # assume the corresponding raster image shares the same path but
+            # with ``.png`` extension.  This allows the code to operate directly
+            # on the released vector-graphics annotations without preparing
+            # manual ``train.txt`` or ``test.txt`` lists.
+            for root, _, files in os.walk(self.dataFolder):
+                for name in files:
+                    if not name.endswith('.txt'):
+                        continue
+                    rel_txt = os.path.relpath(os.path.join(root, name), self.dataFolder)
+                    rel_img = rel_txt[:-4] + '.png'
+                    self.imagePaths.append([rel_img, rel_txt])
+
+        if len(self.imagePaths) == 0:
+            raise ValueError(
+                f"No image paths found in {self.dataFolder}. "
+                "Ensure the dataset is prepared correctly."
+            )
+
+        if options.numTrainingImages > 0 and split == 'train':
+            self.numImages = min(options.numTrainingImages, len(self.imagePaths))
+        else:
+            self.numImages = len(self.imagePaths)
+
+        self.labelMap = loadLabelMap()
         return
     
     def __len__(self):
         return self.numImages
 
     def __getitem__(self, index):
+        if len(self.imagePaths) == 0:
+            raise IndexError("Attempted to access an empty dataset")
+
         if self.random:
             t = int(time.time() * 1000000)
             np.random.seed(((t & 0xff000000) >> 24) +
@@ -267,24 +305,18 @@ class FloorplanDataset(Dataset):
             print(index, self.imagePaths[index][1])
             pass
         
-        image = cv2.imread(self.dataFolder + self.imagePaths[index][0])
-        image_ori = image
-        image_width, image_height = image.shape[1], image.shape[0]
-
-        #def transformPoint(x, y, resize=False):
-        #if resize:
-        #return (int(round(float(x) * self.options.width / image_width)), int(round(float(y) * self.options.height / image_height)))
-        #else:
-        #return (int(round(float(x))), int(round(float(y))))            
-        
         walls = []
         wall_types = []
         doors = []
         semantics = {}
-        with open(self.dataFolder + self.imagePaths[index][1]) as info_file:
-            line_index = 0
+        max_x = 0
+        max_y = 0
+        with open(os.path.join(self.dataFolder, self.imagePaths[index][1])) as info_file:
             for line in info_file:
                 line = line.split('\t')
+                x1, y1, x2, y2 = map(float, line[:4])
+                max_x = max(max_x, x1, x2)
+                max_y = max(max_y, y1, y2)
                 label = line[4].strip()
                 if label == 'wall':
                     walls.append((convertToPoint(line[0], line[1]), convertToPoint(line[2], line[3])))
@@ -294,11 +326,26 @@ class FloorplanDataset(Dataset):
                 else:
                     if label not in semantics:
                         semantics[label] = []
-                        pass
                     semantics[label].append((convertToPoint(line[0], line[1]), convertToPoint(line[2], line[3])))
-                    pass
-                continue
-            pass
+
+        image_width = int(np.ceil(max_x)) + 1
+        image_height = int(np.ceil(max_y)) + 1
+        image = np.ones((image_height, image_width, 3), dtype=np.uint8) * 255
+        for wall in walls:
+            cv2.line(image, wall[0], wall[1], (0, 0, 0), thickness=3)
+        for door in doors:
+            cv2.line(image, door[0], door[1], (0, 255, 0), thickness=3)
+        for items in semantics.values():
+            for item in items:
+                cv2.rectangle(image, item[0], item[1], (200, 200, 200), -1)
+
+        image_ori = image.copy()
+
+        #def transformPoint(x, y, resize=False):
+        #if resize:
+        #return (int(round(float(x) * self.options.width / image_width)), int(round(float(y) * self.options.height / image_height)))
+        #else:
+        #return (int(round(float(x))), int(round(float(y))))
 
         gap = 5
         #print(semantics)
@@ -385,6 +432,8 @@ class FloorplanDataset(Dataset):
 
         roomLabelMap = {}
         for semantic, items in semantics.items():
+            if semantic not in self.labelMap:
+                continue
             group, label = self.labelMap[semantic]
             for corners in items:
                 if group == 'icons':
